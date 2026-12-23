@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>الغرف الثلاث</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body {
+    background:#0f1020; color:#fff;
+    font-family:'Segoe UI', Tahoma, sans-serif;
+    display:flex; flex-direction:column;
+    align-items:center; justify-content:center;
+    min-height:100vh; overflow:hidden;
+    user-select:none;
+  }
+  #hud {
+    display:flex; gap:18px; margin-bottom:6px;
+    font-size:15px; font-weight:bold;
+  }
+  #hud span { color:#4ade80; }
+  #gameWrap {
+    position:relative;
+    width:min(96vw, 800px);
+  }
+  canvas {
+    display:block;
+    width:100%;
+    border-radius:10px;
+    box-shadow:0 0 25px rgba(80,120,255,.3);
+    touch-action:none;
+    background:#f5d78a;
+  }
+  #msg {
+    margin-top:6px; font-size:14px; color:#facc15;
+    min-height:20px; text-align:center;
+  }
+  /* الأنالوج الدائري الشفاف */
+  #joystick {
+    position:absolute;
+    right:14px;
+    bottom:14px;
+    width:120px;
+    height:120px;
+    border-radius:50%;
+    background:rgba(255,255,255,.18);
+    border:2px solid rgba(255,255,255,.45);
+    backdrop-filter:blur(2px);
+    touch-action:none;
+    z-index:5;
+  }
+  #knob {
+    position:absolute;
+    left:50%; top:50%;
+    width:54px; height:54px;
+    margin-left:-27px; margin-top:-27px;
+    border-radius:50%;
+    background:rgba(255,255,255,.55);
+    border:2px solid rgba(255,255,255,.8);
+    transition:transform .05s linear;
+  }
+</style>
+</head>
+<body>
+
+<div id="hud">
+  <div>الغرفة: <span id="roomNum">1</span>/3</div>
+  <div>المفتاح: <span id="hasKey">لا</span></div>
+</div>
+
+<div id="gameWrap">
+  <canvas id="game" width="800" height="560"></canvas>
+  <div id="joystick"><div id="knob"></div></div>
+</div>
+
+<div id="msg">ابحث عن المفتاح</div>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const W = canvas.width, H = canvas.height;
+
+const roomNumEl = document.getElementById('roomNum');
+const hasKeyEl = document.getElementById('hasKey');
+const msgEl = document.getElementById('msg');
+
+let roomIndex = 0;
+let hasKey = false;
+let player = { x: 80, y: 260, w: 30, h: 40, speed: 3.4, dir: 'down' };
+let keys = {};
+let rooms = [];
+let currentRoom = null;
+
+// صورة الخلفية
+const bg = new Image();
+bg.src = 'bg.png';
+let bgReady = false;
+bg.onload = () => { bgReady = true; };
+bg.onerror = () => { bgReady = false; };
+
+// ===== تعريف الغرف =====
+function buildRooms() {
+  rooms = [
+    {
+      name: "الغرفة 1",
+      walls: [
+        { x:0, y:0, w:W, h:16 },
+        { x:0, y:H-16, w:W, h:16 },
+        { x:0, y:0, w:16, h:H },
+        { x:W-16, y:0, w:16, h:H }
+      ],
+      furniture: [
+        { x:110, y:110, w:150, h:90, type:'bed' },
+        { x:520, y:90, w:170, h:80, type:'desk' },
+        { x:300, y:360, w:200, h:120, type:'rug', movable:true, id:'rug1' }
+      ],
+      key: { x:390, y:410, w:24, h:24, hidden:true, revealBy:'rug1' },
+      door: { x:W-60, y:H/2-40, w:44, h:80 },
+      hint: "ادفع السجادة (اصطدم بها) لتجد المفتاح"
+    },
+    {
+      name: "الغرفة 2",
+      walls: [
+        { x:0, y:0, w:W, h:16 },
+        { x:0, y:H-16, w:W, h:16 },
+        { x:0, y:0, w:16, h:H },
+        { x:W-16, y:0, w:16, h:H }
+      ],
+      furniture: [
+        { x:160, y:160, w:80, h:80, type:'crate', movable:true, id:'crate1' },
+        { x:560, y:380, w:80, h:80, type:'button' }
+      ],
+      key: { x:380, y:220, w:24, h:24, hidden:true, revealBy:'buttonPressed' },
+      door: { x:W-60, y:H/2-40, w:44, h:80 },
+      hint: "ادفع الصندوق فوق الزر الدائري"
+    },
+    {
+      name: "الغرفة 3",
+      walls: [
+        { x:0, y:0, w:W, h:16 },
+        { x:0, y:H-16, w:W, h:16 },
+        { x:0, y:0, w:16, h:H },
+        { x:W-16, y:0, w:16, h:H }
+      ],
+      furniture: [
+        { x:120, y:120, w:70, h:70, type:'crate', movable:true, id:'c3a' },
+        { x:610, y:120, w:70, h:70, type:'crate', movable:true, id:'c3b' },
+        { x:120, y:400, w:70, h:70, type:'crate', movable:true, id:'c3c' },
+        { x:350, y:220, w:110, h:110, type:'slot' }
+      ],
+      key: { x:380, y:480, w:24, h:24, hidden:true, revealBy:'cratesSorted' },
+      door: { x:W-60, y:H/2-40, w:44, h:80 },
+      hint: "ادفع الصناديق الثلاثة إلى المنطقة الخضراء"
+    }
+  ];
+}
+
+function loadRoom(i) {
+  currentRoom = rooms[i];
+  hasKey = false;
+  player.x = 80;
+  player.y = H/2 - 20;
+  player.dir = 'down';
+  roomNumEl.textContent = i + 1;
+  hasKeyEl.textContent = 'لا';
+  msgEl.textContent = currentRoom.hint;
+  currentRoom._buttonPressed = false;
+  if (i === 1) {
+    const c = currentRoom.furniture.find(f => f.id === 'crate1');
+    c.x = 160; c.y = 160;
+  }
+  if (i === 2) {
+    const a = currentRoom.furniture.find(f => f.id === 'c3a');
+    const b = currentRoom.furniture.find(f => f.id === 'c3b');
+    const c = currentRoom.furniture.find(f => f.id === 'c3c');
+    a.x = 120; a.y = 120;
+    b.x = 610; b.y = 120;
+    c.x = 120; c.y = 400;
+  }
+}
+
+function collide(a, b) {
+  return a.x < b.x + b.w && a.x + a.w > b.x &&
+         a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+// ===== تحديث =====
+function update() {
+  if (!currentRoom) return;
+
+  let dx = 0, dy = 0;
+  const speed = player.speed;
+
+  if (keys['ArrowLeft'] || keys['a'] || keys['A']) { dx -= speed; player.dir = 'left'; }
+  if (keys['ArrowRight'] || keys['d'] || keys['D']) { dx += speed; player.dir = 'right'; }
+  if (keys['ArrowUp'] || keys['w'] || keys['W']) { dy -= speed; player.dir = 'up'; }
+  if (keys['ArrowDown'] || keys['s'] || keys['S']) { dy += speed; player.dir = 'down'; }
+
+  // الأنالوج
+  if (joy.active) {
+    dx += joy.x * speed;
+    dy += joy.y * speed;
+    if (Math.abs(joy.x) > Math.abs(joy.y)) {
+      player.dir = joy.x < 0 ? 'left' : 'right';
+    } else if (Math.abs(joy.y) > 0.01) {
+      player.dir = joy.y < 0 ? 'up' : 'down';
+    }
+  }
+
+  // تطبيع السرعة القطرية
+  if (dx !== 0 && dy !== 0 && !joy.active) {
+    dx *= 0.707; dy *= 0.707;
+  }
+
+  movePlayer(dx, dy);
+
+  player.x = Math.max(16, Math.min(W - 16 - player.w, player.x));
+  player.y = Math.max(16, Math.min(H - 16 - player.h, player.y));
+
+  if (currentRoom.key && !currentRoom.key.hidden && !hasKey) {
+    if (collide(player, currentRoom.key)) {
+      hasKey = true;
+      hasKeyEl.textContent = 'نعم';
+      msgEl.textContent = 'التقطت المفتاح! اتجه إلى الباب';
+    }
+  }
+
+  if (hasKey && currentRoom.door && collide(player, currentRoom.door)) {
+    if (roomIndex < rooms.length - 1) {
+      roomIndex++;
+      loadRoom(roomIndex);
+    } else {
+      msgEl.textContent = '🎉 أكملت جميع الغرف!';
+      currentRoom = null;
+    }
+  }
+
+  checkReveal();
+}
+
+function movePlayer(dx, dy) {
+  if (dx !== 0) {
+    const nx = player.x + dx;
+    const test = { x:nx, y:player.y, w:player.w, h:player.h };
+    if (!hitsWall(test)) {
+      if (hitsMovable(test)) {
+        tryPush(dx, 0);
+      } else {
+        player.x = nx;
+      }
+    }
+  }
+  if (dy !== 0) {
+    const ny = player.y + dy;
+    const test = { x:player.x, y:ny, w:player.w, h:player.h };
+    if (!hitsWall(test)) {
+      if (hitsMovable(test)) {
+        tryPush(0, dy);
+      } else {
+        player.y = ny;
+      }
+    }
+  }
+}
+
+function hitsWall(rect) {
+  for (const w of currentRoom.walls) if (collide(rect, w)) return true;
+  for (const f of currentRoom.furniture) {
+    if (f.movable || f.type === 'rug' || f.type === 'button' || f.type === 'slot') continue;
+    if (collide(rect, f)) return true;
+  }
+  return false;
+}
+
+function hitsMovable(rect) {
+  for (const f of currentRoom.furniture) {
+    if (!(f.movable || f.type === 'rug')) continue;
+    if (collide(rect, f)) return f;
+  }
+  return null;
+}
+
+function tryPush(dx, dy) {
+  const probe = { x:player.x + dx, y:player.y + dy, w:player.w, h:player.h };
+  const f = hitsMovable(probe);
+  if (!f) return;
+
+  const nx = f.x + dx;
+  const ny = f.y + dy;
+
+  if (nx < 16 || nx + f.w > W - 16 || ny < 16 || ny + f.h > H - 16) return;
+
+  const test = { x:nx, y:ny, w:f.w, h:f.h };
+  for (const w of currentRoom.walls) if (collide(test, w)) return;
+  for (const o of currentRoom.furniture) {
+    if (o === f) continue;
+    if (o.type === 'slot' || o.type === 'button') continue;
+    if (collide(test, o)) return;
+  }
+
+  f.x = nx; f.y = ny;
+  player.x += dx;
+  player.y += dy;
+}
+
+function checkReveal() {
+  const k = currentRoom.key;
+  if (!k || !k.hidden) return;
+
+  if (k.revealBy === 'rug1') {
+    const rug = currentRoom.furniture.find(f => f.id === 'rug1');
+    if (rug && !collide(k, rug)) {
+      k.hidden = false;
+      msgEl.textContent = 'ظهر المفتاح تحت السجادة!';
+    }
+  }
+
+  if (k.revealBy === 'buttonPressed') {
+    const crate = currentRoom.furniture.find(f => f.id === 'crate1');
+    const btn = currentRoom.furniture.find(f => f.type === 'button');
+    if (crate && btn && collide(crate, btn)) {
+      currentRoom._buttonPressed = true;
+      k.hidden = false;
+      msgEl.textContent = 'ضغط الزر وظهر المفتاح!';
+    }
+  }
+
+  if (k.revealBy === 'cratesSorted') {
+    const slot = currentRoom.furniture.find(f => f.type === 'slot');
+    const crates = currentRoom.furniture.filter(f => f.id && f.id.startsWith('c3'));
+    if (slot && crates.length === 3) {
+      const inside = crates.every(c => collide(c, slot));
+      if (inside) {
+        k.hidden = false;
+        msgEl.textContent = 'ترتبت الصناديق وظهر المفتاح!';
+      }
+    }
+  }
+}
+
+// ===== الرسم =====
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+
+  // خلفية
+  if (bgReady) {
+    ctx.drawImage(bg, 0, 0, W, H);
+    // طبقة إضاءة خفيفة لزيادة الوضوح
+    ctx.fillStyle = 'rgba(255,255,240,.12)';
+    ctx.fillRect(0, 0, W, H);
+  } else {
+    // احتياطي إن لم توجد الصورة
+    const grad = ctx.createLinearGradient(0, 0, 0, H);
+    grad.addColorStop(0, '#fde68a');
+    grad.addColorStop(0.55, '#fcd34d');
+    grad.addColorStop(1, '#92400e');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = 'rgba(120,80,40,.3)';
+    for (let y = H*0.72; y < H; y += 22) {
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+    }
+  }
+
+  if (!currentRoom) {
+    ctx.fillStyle = '#166534';
+    ctx.font = 'bold 34px Segoe UI';
+    ctx.textAlign = 'center';
+    ctx.fillText('🎉 أكملت جميع الغرف!', W/2, H/2);
+    return;
+  }
+
+  // جدران غير مرئية (حدود فقط)
+  // (لا نرسمها لأن الخلفية توضح الغرفة)
+
+  for (const f of currentRoom.furniture) drawFurniture(f);
+
+  if (currentRoom.key && !currentRoom.key.hidden && !hasKey) drawKey(currentRoom.key);
+  if (currentRoom.door) drawDoor(currentRoom.door);
+
+  drawPlayer();
+}
+
+function drawFurniture(f) {
+  if (f.type === 'rug') {
+    ctx.fillStyle = 'rgba(124,58,237,.85)';
+    ctx.fillRect(f.x, f.y, f.w, f.h);
+    ctx.strokeStyle = '#a78bfa';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(f.x + 6, f.y + 6, f.w - 12, f.h - 12);
+    ctx.strokeStyle = '#c4b5fd';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(f.x + 16, f.y + 16, f.w - 32, f.h - 32);
+  }
+  else if (f.type === 'button') {
+    ctx.fillStyle = currentRoom._buttonPressed ? '#22c55e' : '#f59e0b';
+    ctx.beginPath();
+    ctx.arc(f.x + f.w/2, f.y + f.h/2, f.w/2, 0, Math.PI*2);
+    ctx.fill();
+    ctx.strokeStyle = '#78350f';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,.45)';
+    ctx.beginPath();
+    ctx.arc(f.x + f.w/2 - 10, f.y + f.h/2 - 10, 8, 0, Math.PI*2);
+    ctx.fill();
+  }
+  else if (f.type === 'slot') {
+    ctx.fillStyle = 'rgba(34,197,94,.15)';
+    ctx.fillRect(f.x, f.y, f.w, f.h);
+    ctx.strokeStyle = '#16a34a';
+    ctx.lineWidth = 4;
+    ctx.setLineDash([10,6]);
+    ctx.strokeRect(f.x, f.y, f.w, f.h);
+    ctx.setLineDash([]);
+  }
+  else if (f.type === 'crate') {
+    ctx.fillStyle = '#a16207';
+    ctx.fillRect(f.x, f.y, f.w, f.h);
+    ctx.strokeStyle = '#713f12';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(f.x, f.y, f.w, f.h);
+    ctx.strokeStyle = '#854d0e';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(f.x, f.y); ctx.lineTo(f.x + f.w, f.y + f.h);
+    ctx.moveTo(f.x + f.w, f.y); ctx.lineTo(f.x, f.y + f.h);
+    ctx.stroke();
+  }
+  else if (f.type === 'bed') {
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(f.x, f.y, f.w, f.h);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillRect(f.x + 8, f.y + 8, 40, 30);
+    ctx.fillStyle = '#64748b';
+    ctx.fillRect(f.x, f.y + 46, f.w, f.h - 46);
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(f.x, f.y, f.w, f.h);
+  }
+  else if (f.type === 'desk') {
+    ctx.fillStyle = '#57534e';
+    ctx.fillRect(f.x, f.y, f.w, f.h);
+    ctx.fillStyle = '#292524';
+    ctx.fillRect(f.x + 10, f.y + 10, f.w - 20, f.h - 20);
+    ctx.strokeStyle = '#1c1917';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(f.x, f.y, f.w, f.h);
+  }
+}
+
+function drawKey(k) {
+  ctx.fillStyle = '#facc15';
+  ctx.beginPath();
+  ctx.arc(k.x + k.w/2, k.y + k.h/2, k.w/2, 0, Math.PI*2);
+  ctx.fill();
+  ctx.strokeStyle = '#a16207';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.fillStyle = '#1a1b2e';
+  ctx.beginPath();
+  ctx.arc(k.x + k.w/2, k.y + k.h/2, 4, 0, Math.PI*2);
+  ctx.fill();
+}
+
+function drawDoor(d) {
+  ctx.fillStyle = hasKey ? '#22c55e' : '#64748b';
+  ctx.fillRect(d.x, d.y, d.w, d.h);
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(d.x, d.y, d.w, d.h);
+  ctx.fillStyle = '#facc15';
+  ctx.beginPath();
+  ctx.arc(d.x + d.w - 10, d.y + d.h/2, 4, 0, Math.PI*2);
+  ctx.fill();
+}
+
+function drawPlayer() {
+  const p = player;
+  const cx = p.x + p.w/2;
+
+  ctx.fillStyle = 'rgba(0,0,0,.25)';
+  ctx.beginPath();
+  ctx.ellipse(cx, p.y + p.h - 4, p.w/2, 6, 0, 0, Math.PI*2);
+  ctx.fill();
+
+  ctx.fillStyle = '#38bdf8';
+  ctx.beginPath();
+  ctx.roundRect(p.x, p.y + 10, p.w, p.h - 10, 8);
+  ctx.fill();
+  ctx.strokeStyle = '#0ea5e9';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.fillStyle = '#fcd34d';
+  ctx.beginPath();
+  ctx.arc(cx, p.y + 8, 11, 0, Math.PI*2);
+  ctx.fill();
+  ctx.strokeStyle = '#b45309';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.fillStyle = '#0f172a';
+  if (p.dir === 'down') {
+    ctx.beginPath(); ctx.arc(cx - 4, p.y + 8, 2.5, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(cx + 4, p.y + 8, 2.5, 0, Math.PI*2); ctx.fill();
+  } else if (p.dir === 'left') {
+    ctx.beginPath(); ctx.arc(cx - 6, p.y + 8, 2.5, 0, Math.PI*2); ctx.fill();
+  } else if (p.dir === 'right') {
+    ctx.beginPath(); ctx.arc(cx + 6, p.y + 8, 2.5, 0, Math.PI*2); ctx.fill();
+  }
+}
+
+// ===== الحلقة =====
+function loop() {
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+// ===== التحكم =====
+window.addEventListener('keydown', e => {
+  keys[e.key] = true;
+  if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key)) e.preventDefault();
+});
+window.addEventListener('keyup', e => { keys[e.key] = false; });
+
+// ===== الأنالوج =====
+const joyEl = document.getElementById('joystick');
+const knobEl = document.getElementById('knob');
+const joy = { active:false, x:0, y:0 };
+
+function joyStart(e) {
+  e.preventDefault();
+  joy.active = true;
+  joyMove(e);
+}
+function joyMove(e) {
+  if (!joy.active) return;
+  e.preventDefault();
+  const rect = joyEl.getBoundingClientRect();
+  const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+  const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+  const cx = rect.left + rect.width/2;
+  const cy = rect.top + rect.height/2;
+  let dx = clientX - cx;
+  let dy = clientY - cy;
+  const maxR = rect.width/2 - 10;
+  const dist = Math.hypot(dx, dy);
+  if (dist > maxR) { dx = dx/dist*maxR; dy = dy/dist*maxR; }
+  joy.x = dx / maxR;
+  joy.y = dy / maxR;
+  knobEl.style.transform = `translate(${dx}px, ${dy}px)`;
+}
+function joyEnd(e) {
+  if (e) e.preventDefault();
+  joy.active = false;
+  joy.x = 0; joy.y = 0;
+  knobEl.style.transform = 'translate(0,0)';
+}
+
+joyEl.addEventListener('touchstart', joyStart, { passive:false });
+joyEl.addEventListener('touchmove', joyMove, { passive:false });
+joyEl.addEventListener('touchend', joyEnd, { passive:false });
+joyEl.addEventListener('touchcancel', joyEnd, { passive:false });
+
+joyEl.addEventListener('mousedown', joyStart);
+window.addEventListener('mousemove', e => { if (joy.active) joyMove(e); });
+window.addEventListener('mouseup', joyEnd);
+
+// ===== البدء =====
+buildRooms();
+loadRoom(0);
+loop();
+</script>
+</body>
+</html>
